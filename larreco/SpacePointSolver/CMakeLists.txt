@@ -4,6 +4,7 @@ cet_make_library(SOURCE
   HashTuple.h
   QuadExpr.cxx
   Solver.cxx
+  SpacePointSolverAlg.cxx
   TripletFinder.cxx
   LIBRARIES
   PUBLIC
@@ -15,6 +16,7 @@ cet_make_library(SOURCE
   larcorealg::Geometry
   lardataalg::DetectorInfo
   art::Framework_Services_Registry
+  cetlib::cetlib
   ROOT::Physics
 )
 

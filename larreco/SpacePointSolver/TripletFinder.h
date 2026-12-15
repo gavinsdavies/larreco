@@ -9,6 +9,7 @@
 #include "larcoreobj/SimpleTypesAndConstants/RawTypes.h" // raw::ChannelID_t
 #include "larcoreobj/SimpleTypesAndConstants/geo_types.h"
 #include "lardataobj/RecoBase/Hit.h"
+#include "larreco/SpacePointSolver/HitTriplet.h"
 namespace detinfo {
   class DetectorPropertiesData;
 }
@@ -37,14 +38,7 @@ namespace reco3d {
     geo::WireIDIntersection pt;
   };
 
-  struct XYZ {
-    double x, y, z;
-  };
-
-  struct HitTriplet {
-    const recob::Hit *x, *u, *v;
-    XYZ pt;
-  };
+  // XYZ and HitTriplet are defined in larreco/SpacePointSolver/HitTriplet.h
 
   class TripletFinder {
   public:
