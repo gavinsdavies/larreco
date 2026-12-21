@@ -17,6 +17,9 @@
 namespace detinfo {
   class DetectorPropertiesData;
 }
+namespace geo {
+  class WireReadoutGeom;
+}
 
 #include "Math/GenVector/Cartesian2D.h"
 #include "Math/GenVector/DisplacementVector2D.h"
@@ -81,6 +84,23 @@ namespace pma {
                                       unsigned int plane,
                                       unsigned int tpc,
                                       unsigned int cryo);
+  // These overloads take the wire geometry from the caller and use no art service.
+  TVector2 WireDriftToCm(geo::WireReadoutGeom const& wireReadoutGeom,
+                         detinfo::DetectorPropertiesData const& detProp,
+                         unsigned int wire,
+                         float drift,
+                         unsigned int plane,
+                         unsigned int tpc,
+                         unsigned int cryo);
+  TVector2 CmToWireDrift(geo::WireReadoutGeom const& wireReadoutGeom,
+                         detinfo::DetectorPropertiesData const& detProp,
+                         float xw,
+                         float yd,
+                         unsigned int plane,
+                         unsigned int tpc,
+                         unsigned int cryo);
+
+  // These look up geo::WireReadout through art::ServiceHandle on every call.
   TVector2 WireDriftToCm(detinfo::DetectorPropertiesData const& detProp,
                          unsigned int wire,
                          float drift,

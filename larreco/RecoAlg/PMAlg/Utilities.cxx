@@ -283,6 +283,30 @@ TVector2 pma::GetVectorProjectionToPlane(const TVector3& v,
   return v1_2d - v0_2d;
 }
 
+TVector2 pma::WireDriftToCm(geo::WireReadoutGeom const& wireReadoutGeom,
+                            detinfo::DetectorPropertiesData const& detProp,
+                            unsigned int wire,
+                            float drift,
+                            unsigned int plane,
+                            unsigned int tpc,
+                            unsigned int cryo)
+{
+  geo::PlaneID const id{cryo, tpc, plane};
+  return TVector2(wireReadoutGeom.Plane(id).WirePitch() * wire, detProp.ConvertTicksToX(drift, id));
+}
+
+TVector2 pma::CmToWireDrift(geo::WireReadoutGeom const& wireReadoutGeom,
+                            detinfo::DetectorPropertiesData const& detProp,
+                            float xw,
+                            float yd,
+                            unsigned int plane,
+                            unsigned int tpc,
+                            unsigned int cryo)
+{
+  geo::PlaneID const id{cryo, tpc, plane};
+  return TVector2(xw / wireReadoutGeom.Plane(id).WirePitch(), detProp.ConvertXToTicks(yd, id));
+}
+
 TVector2 pma::WireDriftToCm(detinfo::DetectorPropertiesData const& detProp,
                             unsigned int wire,
                             float drift,
@@ -291,8 +315,7 @@ TVector2 pma::WireDriftToCm(detinfo::DetectorPropertiesData const& detProp,
                             unsigned int cryo)
 {
   auto const& wireReadoutGeom = art::ServiceHandle<geo::WireReadout>()->Get();
-  geo::PlaneID const id{cryo, tpc, plane};
-  return TVector2(wireReadoutGeom.Plane(id).WirePitch() * wire, detProp.ConvertTicksToX(drift, id));
+  return WireDriftToCm(wireReadoutGeom, detProp, wire, drift, plane, tpc, cryo);
 }
 
 TVector2 pma::CmToWireDrift(detinfo::DetectorPropertiesData const& detProp,
@@ -303,8 +326,7 @@ TVector2 pma::CmToWireDrift(detinfo::DetectorPropertiesData const& detProp,
                             unsigned int cryo)
 {
   auto const& wireReadoutGeom = art::ServiceHandle<geo::WireReadout>()->Get();
-  geo::PlaneID const id{cryo, tpc, plane};
-  return TVector2(xw / wireReadoutGeom.Plane(id).WirePitch(), detProp.ConvertXToTicks(yd, id));
+  return CmToWireDrift(wireReadoutGeom, detProp, xw, yd, plane, tpc, cryo);
 }
 
 bool pma::bTrajectory3DOrderLess::operator()(pma::Hit3D* h1, pma::Hit3D* h2) const
