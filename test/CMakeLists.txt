@@ -8,3 +8,4 @@ install_fhicl()
 
 add_subdirectory(RecoAlg)
 add_subdirectory(HitFinder)
+add_subdirectory(ClusterFinder)
