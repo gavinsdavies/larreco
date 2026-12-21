@@ -20,14 +20,14 @@
 #include "lardataobj/RecoBase/Hit.h"
 
 #include "larreco/ClusterFinder/TrackShowerSplitter/Segmentation2D/Segmentation2D.h"
+#include "larreco/ClusterFinder/TrackShowerSplitter/Segmentation2D/SimpleClustering.h"
+#include "larreco/ClusterFinder/TrackShowerSplitter/TrackShowerHitsAlg.h"
 
+#include <cstddef>
 #include <memory>
+#include <utility>
 
 namespace tss {
-
-  typedef std::map<unsigned int, std::vector<tss::Hit2D>> view_hitmap;
-  typedef std::map<unsigned int, view_hitmap> tpc_view_hitmap;
-  typedef std::map<unsigned int, tpc_view_hitmap> cryo_tpc_view_hitmap;
 
   class TrackShowerHits : public art::EDProducer {
   public:
@@ -41,54 +41,26 @@ namespace tss {
   private:
     void produce(art::Event& e) override;
 
-    cryo_tpc_view_hitmap fHitMap;
-    bool sortHits(const art::Event& evt);
-
     art::ServiceHandle<geo::Geometry const> fGeom;
-
-    bool fHugeShowers, fShowersBySeg2D;
 
     tss::SimpleClustering fSimpleClustering;
     tss::Segmentation2D fSegmentation2D;
 
     std::string fHitModuleLabel;
+
+    const TrackShowerHitsConfig fCfg;
   };
   // ------------------------------------------------------
 
+  // FHiCL lookup order kept: Segmentation2DAlg, HitModuleLabel, FindHugeShowers, FindMoreShowers
   TrackShowerHits::TrackShowerHits(fhicl::ParameterSet const& p)
-    : EDProducer{p}, fSegmentation2D(p.get<fhicl::ParameterSet>("Segmentation2DAlg"))
+    : EDProducer{p}
+    , fSegmentation2D(p.get<fhicl::ParameterSet>("Segmentation2DAlg"))
+    , fHitModuleLabel(p.get<std::string>("HitModuleLabel"))
+    , fCfg{p.get<bool>("FindHugeShowers"), p.get<bool>("FindMoreShowers")}
   {
-    fHitModuleLabel = p.get<std::string>("HitModuleLabel");
-    fHugeShowers = p.get<bool>("FindHugeShowers");
-    fShowersBySeg2D = p.get<bool>("FindMoreShowers");
-
     produces<std::vector<recob::Cluster>>();
     produces<art::Assns<recob::Cluster, recob::Hit>>();
-  }
-  // ------------------------------------------------------
-
-  bool TrackShowerHits::sortHits(const art::Event& evt)
-  {
-    auto const detProp =
-      art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataFor(evt);
-    fHitMap.clear();
-
-    art::Handle<std::vector<recob::Hit>> hitListHandle;
-    std::vector<art::Ptr<recob::Hit>> hitlist;
-    if (evt.getByLabel(fHitModuleLabel, hitListHandle)) {
-      art::fill_ptr_vector(hitlist, hitListHandle);
-
-      unsigned int cryo, tpc, view;
-      for (auto const& h : hitlist) {
-        cryo = h->WireID().Cryostat;
-        tpc = h->WireID().TPC;
-        view = h->WireID().Plane;
-
-        fHitMap[cryo][tpc][view].emplace_back(detProp, h);
-      }
-      return true;
-    }
-    return false;
   }
   // ------------------------------------------------------
 
@@ -98,97 +70,26 @@ namespace tss {
     std::unique_ptr<art::Assns<recob::Cluster, recob::Hit>> clu2hit(
       new art::Assns<recob::Cluster, recob::Hit>);
 
-    if (sortHits(evt)) {
-      unsigned int cidx = 0;
-      const unsigned int emTag = 0x10000;
+    // fetched before the hit lookup, as in the original sortHits()
+    auto const detProp =
+      art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataFor(evt);
 
-      for (auto const& tpcid : fGeom->Iterate<geo::TPCID>()) {
-        for (const auto& v : fHitMap[tpcid.Cryostat][tpcid.TPC]) {
-          auto cls = fSimpleClustering.run(v.second);
+    auto const hitListHandle = evt.getHandle<std::vector<recob::Hit>>(fHitModuleLabel);
+    if (hitListHandle) {
+      auto result = findEMClusters(
+        fCfg, *hitListHandle, *fGeom->provider(), detProp, fSimpleClustering, fSegmentation2D);
 
-          if (fHugeShowers) {
-            mf::LogVerbatim("TrackShowerHits") << "Find huge EM showers (cores).";
+      *clusters = std::move(result.clusters);
 
-            int c = 0, clsSize = cls.size();
-            while (c < clsSize) {
-              if (cls[c].hits().size() < 2) {
-                c++;
-                continue;
-              }
+      // same pairs, same order as the original per-cluster util::CreateAssn calls
+      for (std::size_t i = 0; i < clusters->size(); ++i) {
+        std::vector<art::Ptr<recob::Hit>> hits2d;
+        hits2d.reserve(result.hitIndices[i].size());
 
-              std::vector<const tss::Hit2D*> trks, ems;
-              fSegmentation2D.splitHitsNaive(cls[c], trks, ems);
-              cls.erase(cls.begin() + c);
-              clsSize--;
+        for (auto const key : result.hitIndices[i])
+          hits2d.emplace_back(hitListHandle, key);
 
-              cls.emplace_back(Cluster2D(trks));
-              cls.emplace_back(Cluster2D(ems));
-              cls.back().tagEM(true);
-            }
-          }
-
-          if (fShowersBySeg2D) {
-            mf::LogVerbatim("TrackShowerHits") << "Find EM showers by density of vtxs.";
-
-            int c = 0, clsSize = cls.size();
-            while (c < clsSize) {
-              if (cls[c].isEM() || (cls[c].hits().size() < 2)) {
-                c++;
-                continue;
-              }
-
-              auto segs = fSegmentation2D.run(cls[c]);
-
-              for (const auto& s : segs)
-                cls.emplace_back(Cluster2D(s));
-
-              cls.erase(cls.begin() + c);
-              clsSize--;
-            }
-          }
-
-          for (auto& c : cls) {
-            if (!c.hits().size()) continue; // skip 0-size clusters
-
-            if (!c.isEM()) continue; // create clusters only for em parts now
-
-            clusters->emplace_back(
-              recob::Cluster(0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             0.0F,
-                             c.hits().size(),
-                             0.0F,
-                             0.0F,
-                             cidx + emTag,
-                             (geo::View_t)c.hits().front()->View(),
-                             c.hits().front()->Hit2DPtr()->WireID().planeID()));
-
-            std::vector<art::Ptr<recob::Hit>> hits2d;
-            hits2d.reserve(c.hits().size());
-
-            for (auto h2d : c.hits())
-              hits2d.push_back(h2d->Hit2DPtr());
-
-            if (hits2d.size()) util::CreateAssn(evt, *clusters, hits2d, *clu2hit);
-
-            ++cidx;
-          }
-        }
+        if (hits2d.size()) util::CreateAssn(evt, *clusters, hits2d, *clu2hit, i);
       }
     }
     else

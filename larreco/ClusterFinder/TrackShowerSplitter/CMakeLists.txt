@@ -1,7 +1,21 @@
 add_subdirectory(Segmentation2D)
 
+cet_make_library(SOURCE TrackShowerHitsAlg.cxx
+  LIBRARIES
+  PUBLIC
+  larreco::ClusterFinder_TrackShowerSplitter_Segmentation2D
+  lardataobj::RecoBase
+  larcoreobj::SimpleTypesAndConstants
+  PRIVATE
+  larcorealg::Geometry
+  lardataalg::DetectorInfo
+  # PHLEX-TRANSITIONAL: logging (mf::LogVerbatim kept in the algorithm for message order)
+  messagefacility::MF_MessageLogger
+)
+
 cet_build_plugin(TrackShowerHits art::EDProducer
   LIBRARIES PRIVATE
+  larreco::ClusterFinder_TrackShowerSplitter
   larreco::ClusterFinder_TrackShowerSplitter_Segmentation2D
   larcore::Geometry_Geometry_service
   lardata::DetectorPropertiesService
