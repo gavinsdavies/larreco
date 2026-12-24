@@ -19,6 +19,29 @@ cet_make_library(SOURCE CalorimetryAlg.cxx TrackCalorimetryAlg.cxx
   lardataobj::RecoBase
 )
 
+# Kept apart from the library above, which links art.
+# PHLEX-TRANSITIONAL: messagefacility, for the log messages of the algorithm.
+cet_make_library(LIBRARY_NAME larreco_Calorimetry_TrackPlaneCalorimetry
+  SOURCE TrackPlaneCalorimetry.cxx
+  LIBRARIES
+  PUBLIC
+  larcorealg::Geometry
+  lardataobj::AnalysisBase
+  lardataobj::RecoBase
+  PRIVATE
+  larevt::ChannelStatusProvider
+  larevt::SpaceCharge
+  lardataalg::DetectorInfo
+  lardataalg::UtilitiesHeaders
+  larcoreobj::headers
+  messagefacility::MF_MessageLogger
+  cetlib::cetlib
+  cetlib_except::cetlib_except
+  ROOT::Hist
+  ROOT::MathCore
+  ROOT::Physics
+)
+
 cet_build_plugin(CaloChecker art::EDAnalyzer
   LIBRARIES PRIVATE
   larevt::SpaceCharge
@@ -42,11 +65,11 @@ cet_build_plugin(CaloChecker art::EDAnalyzer
 cet_build_plugin(Calorimetry art::EDProducer
   LIBRARIES PRIVATE
   larreco::Calorimetry
+  larreco::Calorimetry_TrackPlaneCalorimetry
   larevt::ChannelStatusProvider
   larevt::ChannelStatusService
   larevt::SpaceCharge
   larevt::SpaceChargeService
-  lardata::ArtDataHelper
   lardata::DetectorClocksService
   lardata::DetectorPropertiesService
   lardata::AssociationUtil
