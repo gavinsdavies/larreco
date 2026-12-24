@@ -102,8 +102,26 @@ cet_build_plugin(GausHitFinderAna art::EDAnalyzer
   ROOT::Tree
 )
 
+# The algorithm of GausHitFinder. It is not part of larreco::HitFinder because that library links
+# art; the only thing used from there is HitFilterAlg.
+cet_make_library(LIBRARY_NAME larreco_GausHitFinderAlg
+  SOURCE GausHitFinderAlg.cxx
+  LIBRARIES
+  PUBLIC
+  larreco::CandidateHitFinderTool
+  larreco::PeakFitterTool
+  lardataobj::RecoBase
+  larcoreobj::SimpleTypesAndConstants
+  PRIVATE
+  larreco::HitFinder
+  larcorealg::Geometry
+  ROOT::MathCore
+  TBB::tbb
+)
+
 cet_build_plugin(GausHitFinder art::SharedProducer
   LIBRARIES PRIVATE
+  larreco::GausHitFinderAlg
   larreco::HitFinder
   larreco::CandidateHitFinderTool
   larreco::PeakFitterTool
