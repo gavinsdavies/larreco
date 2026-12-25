@@ -19,6 +19,21 @@ cet_make_library(SOURCE CalorimetryAlg.cxx TrackCalorimetryAlg.cxx
   lardataobj::RecoBase
 )
 
+# Kept apart from larreco::Calorimetry, which depends on art
+cet_make_library(LIBRARY_NAME larreco_Calorimetry_ShowerCalorimetryAlg
+  SOURCE ShowerCalorimetryAlg.cxx
+  LIBRARIES
+  PUBLIC
+  larcorealg::Geometry
+  lardataobj::AnalysisBase
+  lardataobj::RecoBase
+  larevt::SpaceCharge
+  PRIVATE
+  lardataalg::UtilitiesHeaders
+  larcoreobj::SimpleTypesAndConstants
+  ROOT::Physics
+)
+
 cet_build_plugin(CaloChecker art::EDAnalyzer
   LIBRARIES PRIVATE
   larevt::SpaceCharge
@@ -101,6 +116,7 @@ cet_build_plugin(PrintCalorimetry art::EDAnalyzer
 
 cet_build_plugin(ShowerCalorimetry art::EDProducer
   LIBRARIES PRIVATE
+  larreco::Calorimetry_ShowerCalorimetryAlg
   larreco::Calorimetry
   larevt::SpaceCharge
   larevt::SpaceChargeService

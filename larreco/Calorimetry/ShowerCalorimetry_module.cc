@@ -28,7 +28,6 @@
 #include "lardata/DetectorInfoServices/DetectorPropertiesService.h"
 #include "lardata/DetectorInfoServices/LArPropertiesService.h"
 #include "lardata/Utilities/AssociationUtil.h"
-#include "lardataalg/Utilities/TrackingTypeUtils.h" // tracking::convertCollToXxx()
 #include "lardataobj/AnalysisBase/Calorimetry.h"
 #include "lardataobj/RecoBase/Hit.h"
 #include "lardataobj/RecoBase/Shower.h"
@@ -36,9 +35,9 @@
 #include "larevt/SpaceCharge/SpaceCharge.h"
 #include "larevt/SpaceChargeServices/SpaceChargeService.h"
 #include "larreco/Calorimetry/CalorimetryAlg.h"
+#include "larreco/Calorimetry/ShowerCalorimetryAlg.h"
 
-#include <TVector3.h>
-
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -56,7 +55,7 @@ private:
 
   art::InputTag fShowerTag;
   art::InputTag fSpacePointTag;
-  bool fSCE;
+  ShowerCalorimetryConfig const fCfg;
   CalorimetryAlg caloAlg;
 };
 
@@ -64,7 +63,7 @@ calo::ShowerCalorimetry::ShowerCalorimetry(fhicl::ParameterSet const& p)
   : EDProducer{p}
   , fShowerTag(p.get<art::InputTag>("ShowerTag"))
   , fSpacePointTag(p.get<art::InputTag>("SpacePointTag"))
-  , fSCE(p.get<bool>("CorrectSCE"))
+  , fCfg{p.get<bool>("CorrectSCE")}
   , caloAlg(p.get<fhicl::ParameterSet>("CalorimetryAlg"))
 {
   produces<std::vector<anab::Calorimetry>>();
@@ -78,7 +77,12 @@ void calo::ShowerCalorimetry::produce(art::Event& e)
   auto const clockData = art::ServiceHandle<detinfo::DetectorClocksService const>()->DataFor(e);
   auto const detProp =
     art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataFor(e, clockData);
-  auto const* sce = lar::providerFrom<spacecharge::SpaceChargeService>();
+  auto const* sce = lar::providerFrom<spacecharge::SpaceChargeService>(); // never null
+
+  //CalorimetryAlg holds an art service handle, so the algorithm gets only the function it needs
+  auto const hitdEdx = [this, &clockData, &detProp](recob::Hit const& hit, double const pitch) {
+    return caloAlg.dEdx_AREA(clockData, detProp, hit, pitch);
+  };
 
   //Make the container for the calo product to put onto the event.
   auto caloPtr = std::make_unique<std::vector<anab::Calorimetry>>();
@@ -91,142 +95,50 @@ void calo::ShowerCalorimetry::produce(art::Event& e)
 
   auto showerHandle = e.getValidHandle<std::vector<recob::Shower>>(fShowerTag);
 
-  //Turn it into a vector of art pointers
-  std::vector<art::Ptr<recob::Shower>> recoShowers;
-  art::fill_ptr_vector(recoShowers, showerHandle);
-
   //Also get the hits from all the showers
   art::FindManyP<recob::Hit> findHitsFromShowers(showerHandle, e, fShowerTag);
 
   //Go through all of the reconstructed showers in the event
-  for (size_t i = 0; i < recoShowers.size(); ++i) {
-    auto& shower = recoShowers[i];
+  for (size_t i = 0; i < showerHandle->size(); ++i) {
+    auto const& shower = (*showerHandle)[i];
 
-    int shower_index = shower.key();
+    int shower_index = i;
     MF_LOG_INFO("ShowerCalorimetry") << "Getting Calorimetry info for " << shower_index << "\n";
 
-    //This wil be used in the calorimetry object later
-    float shower_length = shower->Length();
     //Get the hits from this shower
     auto const& hits = findHitsFromShowers.at(shower_index);
 
     art::FindManyP<recob::SpacePoint> spFromShowerHits(hits, e, fSpacePointTag);
 
-    //Sort the hits by their plane
-    //This vector stores the index of each hit on each plane
-    std::vector<std::vector<size_t>> hit_indices_per_plane(wireReadoutGeom.Nplanes());
-    for (size_t j = 0; j < hits.size(); ++j) {
-      hit_indices_per_plane[hits[j]->WireID().Plane].push_back(j);
+    //Resolve the pointers with operator->, which throws if the product is not available
+    std::vector<recob::Hit const*> showerHits;
+    std::vector<size_t> hitKeys;
+    showerHits.reserve(hits.size());
+    hitKeys.reserve(hits.size());
+    for (auto const& hit : hits) {
+      showerHits.push_back(hit.operator->());
+      hitKeys.push_back(hit.key());
     }
 
-    //Go through each plane and make calorimetry objects
-    for (size_t j = 0; j < wireReadoutGeom.Nplanes(); ++j) {
-
-      size_t hits_in_plane = hit_indices_per_plane[j].size();
-
-      //Reserve vectors for each part of the calorimetry object
-      std::vector<float> dEdx(hits_in_plane);
-      std::vector<float> dQdx(hits_in_plane);
-      std::vector<float> pitch(hits_in_plane);
-
-      //residual range, xyz, and deadwire default for now
-      std::vector<float> resRange(hits_in_plane, 0.);
-      std::vector<TVector3> xyz(hits_in_plane, TVector3(0., 0., 0.));
-      std::vector<float> deadwires(hits_in_plane, 0.);
-      std::vector<size_t> hitIndex(hits_in_plane);
-
-      geo::PlaneID planeID;
-
-      float kineticEnergy = 0.;
-
-      for (size_t k = 0; k < hits_in_plane; ++k) {
-
-        size_t hit_index = hit_indices_per_plane[j][k];
-        auto& theHit = hits[hit_index];
-        if (!planeID.isValid) { planeID = theHit->WireID(); }
-        hitIndex[k] = theHit.key();
-        float wire_pitch = wireReadoutGeom.Plane({0, 0, theHit->View()}).WirePitch();
-
-        float theHit_Xpos = -999.;
-        float theHit_Ypos = -999.;
-        float theHit_Zpos = -999.;
-
-        auto const& sp = spFromShowerHits.at(hit_index);
-        if (!sp.empty()) {
-          //only use first space point
-          theHit_Xpos = sp[0]->XYZ()[0];
-          theHit_Ypos = sp[0]->XYZ()[1];
-          theHit_Zpos = sp[0]->XYZ()[2];
-        }
-        else {
-          MF_LOG_INFO("ShowerCalorimetry")
-            << "no sp associated w/this hit ... we will skip this hit";
-          continue;
-        }
-
-        TVector3 pos(theHit_Xpos, theHit_Ypos, theHit_Zpos);
-        //correct pitch for hit direction
-        float this_pitch = wire_pitch;
-        float angleToVert = wireReadoutGeom.WireAngleToVertical(theHit->View(), theHit->WireID());
-        angleToVert -= 0.5 * ::util::pi<>();
-
-        float cosgamma = std::abs(sin(angleToVert) * shower->Direction().Y() +
-                                  cos(angleToVert) * shower->Direction().Z());
-        if (cosgamma > 0) this_pitch /= cosgamma;
-        if (this_pitch < wire_pitch) this_pitch = wire_pitch;
-        pitch[k] = this_pitch;
-
-        //Correct for SCE
-        if (fSCE && sce->EnableCalSpatialSCE()) {
-
-          geo::Vector_t posOffsets = {0., 0., 0.};
-          geo::Vector_t dirOffsets = {0., 0., 0.};
-
-          posOffsets = sce->GetCalPosOffsets(geo::Point_t(pos), theHit->WireID().TPC);
-
-          //For now, use the shower direction from Pandora...a better idea?
-          dirOffsets =
-            sce->GetCalPosOffsets(geo::Point_t{pos.X() + this_pitch * shower->Direction().X(),
-                                               pos.Y() + this_pitch * shower->Direction().Y(),
-                                               pos.Z() + this_pitch * shower->Direction().Z()},
-                                  theHit->WireID().TPC);
-
-          TVector3 dir_corr = {
-            this_pitch * shower->Direction().X() - dirOffsets.X() + posOffsets.X(),
-            this_pitch * shower->Direction().Y() + dirOffsets.Y() - posOffsets.Y(),
-            this_pitch * shower->Direction().Z() + dirOffsets.Z() - posOffsets.Z()};
-
-          pitch[k] = dir_corr.Mag();
-          //correct position for SCE
-          theHit_Xpos -= posOffsets.X();
-          theHit_Ypos += posOffsets.Y();
-          theHit_Zpos += posOffsets.Z();
-        }
-        xyz[k].SetXYZ(theHit_Xpos, theHit_Ypos, theHit_Zpos);
-        resRange[k] = std::hypot(theHit_Xpos - shower->ShowerStart().X(),
-                                 theHit_Ypos - shower->ShowerStart().Y(),
-                                 theHit_Zpos - shower->ShowerStart().Z());
-
-        dQdx[k] = theHit->Integral() / pitch[k];
-
-        // Just for now, use dQdx for dEdx
-        // dEdx[k] = theHit->Integral() / this_pitch;
-        dEdx[k] = caloAlg.dEdx_AREA(clockData, detProp, *theHit, pitch[k]),
-
-        kineticEnergy += dEdx[k];
+    std::vector<recob::SpacePoint const*> spacePoints(hits.size(), nullptr);
+    for (size_t j = 0; j < hits.size(); ++j) {
+      auto const& sp = spFromShowerHits.at(j);
+      if (!sp.empty()) {
+        //only use first space point
+        spacePoints[j] = sp[0].operator->();
       }
+      else {
+        MF_LOG_INFO("ShowerCalorimetry")
+          << "no sp associated w/this hit ... we will skip this hit";
+      }
+    }
 
-      //Make a calo object in the vector
-      caloVector.emplace_back(kineticEnergy,
-                              dEdx,
-                              dQdx,
-                              resRange,
-                              deadwires,
-                              shower_length,
-                              pitch,
-                              recob::tracking::convertCollToPoint(xyz),
-                              hitIndex,
-                              planeID);
+    //One calo object per plane
+    auto planeCalos = computeShowerCalorimetry(
+      fCfg, shower, showerHits, hitKeys, spacePoints, wireReadoutGeom, *sce, hitdEdx);
+
+    for (auto& planeCalo : planeCalos) {
+      caloVector.push_back(std::move(planeCalo));
 
       //Place the shower index in the association object
       assnShowerCaloVector.emplace_back(shower_index);
