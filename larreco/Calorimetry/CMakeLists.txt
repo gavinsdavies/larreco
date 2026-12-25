@@ -66,15 +66,32 @@ cet_build_plugin(Calorimetry art::EDProducer
   ROOT::Physics
 )
 
+cet_make_library(LIBRARY_NAME larreco_Calorimetry_GnocchiCalorimetryAlg
+  SOURCE GnocchiCalorimetryAlg.cxx
+  LIBRARIES
+  PUBLIC
+  larcorealg::Geometry
+  larcoreobj::SimpleTypesAndConstants
+  larcoreobj::geo_vectors
+  lardataobj::AnalysisBase
+  PRIVATE
+  larevt::SpaceCharge
+  lardataalg::DetectorInfo
+  lardataobj::RecoBase
+)
+
 cet_build_plugin(GnocchiCalorimetry art::EDProducer
   LIBRARIES PRIVATE
   larreco::Calorimetry
+  larreco::Calorimetry_GnocchiCalorimetryAlg
   larevt::ChannelStatusService
   larevt::SpaceCharge
   larevt::SpaceChargeService
   lardata::ArtDataHelper
   lardata::AssociationUtil
+  lardata::DetectorClocksService
   lardata::DetectorPropertiesService
+  larcore::Geometry_Geometry_service
   larcore::ServiceUtil
   larcorealg::Geometry
   larcoreobj::SimpleTypesAndConstants
